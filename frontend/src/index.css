@@ -1,0 +1,193 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color: #e2e8f0;
+  background: #020617;
+  font-family: 'Noto Sans SC', 'Source Han Sans SC', 'PingFang SC', sans-serif;
+
+  --bg-base: #020617;
+  --bg-panel: rgba(15, 23, 42, 0.74);
+  --bg-panel-soft: rgba(15, 23, 42, 0.52);
+  --line-primary: rgba(56, 189, 248, 0.35);
+  --line-subtle: rgba(148, 163, 184, 0.24);
+  --text-main: #e2e8f0;
+  --text-dim: #94a3b8;
+  --accent-main: #22d3ee;
+  --accent-warn: #f59e0b;
+  --accent-danger: #ef4444;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  color: var(--text-main);
+  background:
+    radial-gradient(1200px 600px at 12% -12%, rgba(14, 165, 233, 0.26) 0%, rgba(2, 6, 23, 0) 58%),
+    radial-gradient(1100px 500px at 88% -16%, rgba(34, 211, 238, 0.16) 0%, rgba(2, 6, 23, 0) 62%),
+    linear-gradient(180deg, #020617 0%, #020617 100%);
+}
+
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(rgba(148, 163, 184, 0.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 184, 0.06) 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image: radial-gradient(circle at center, black 25%, transparent 78%);
+  opacity: 0.18;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+@keyframes ui-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(120%);
+  }
+}
+
+@keyframes ui-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@layer components {
+  .ui-motion {
+    transition: all 180ms ease;
+  }
+
+  .ui-card {
+    border-radius: 1rem;
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    background: rgba(15, 23, 42, 0.72);
+    box-shadow: 0 10px 35px rgba(15, 23, 42, 0.16);
+  }
+
+  .ui-card-hover {
+    transition: transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+  }
+
+  .ui-card-hover:hover {
+    transform: translateY(-2px);
+    border-color: rgba(34, 211, 238, 0.35);
+    box-shadow: 0 18px 38px rgba(8, 47, 73, 0.24);
+  }
+
+  .ui-input {
+    width: 100%;
+    border-radius: 0.75rem;
+    border: 1px solid rgba(100, 116, 139, 0.55);
+    background: rgba(2, 6, 23, 0.9);
+    color: #e2e8f0;
+    padding: 0.55rem 0.75rem;
+    font-size: 0.9rem;
+    transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+  }
+
+  .ui-input:focus {
+    outline: none;
+    border-color: rgba(34, 211, 238, 0.65);
+    box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.12);
+  }
+
+  .ui-btn {
+    border-radius: 0.75rem;
+    padding: 0.55rem 0.9rem;
+    font-size: 0.9rem;
+    font-weight: 600;
+    transition: transform 160ms ease, filter 160ms ease, border-color 160ms ease, background-color 160ms ease;
+  }
+
+  .ui-btn:hover {
+    transform: translateY(-1px);
+    filter: brightness(1.06);
+  }
+
+  .ui-btn:active {
+    transform: translateY(0);
+    filter: brightness(0.98);
+  }
+
+  .ui-btn-primary {
+    border: 1px solid rgba(8, 145, 178, 0.7);
+    background: linear-gradient(180deg, #0891b2 0%, #0e7490 100%);
+    color: #f8fafc;
+  }
+
+  .ui-btn-secondary {
+    border: 1px solid rgba(100, 116, 139, 0.65);
+    background: rgba(15, 23, 42, 0.9);
+    color: #cbd5e1;
+  }
+
+  .ui-btn-danger {
+    border: 1px solid rgba(239, 68, 68, 0.65);
+    background: rgba(127, 29, 29, 0.45);
+    color: #fecaca;
+  }
+
+  .ui-chip {
+    border-radius: 999px;
+    border: 1px solid rgba(100, 116, 139, 0.55);
+    background: rgba(15, 23, 42, 0.82);
+    color: #cbd5e1;
+    padding: 0.15rem 0.55rem;
+    font-size: 0.73rem;
+  }
+
+  .ui-title-glow {
+    text-shadow: 0 0 18px rgba(34, 211, 238, 0.22);
+  }
+
+  .ui-enter {
+    animation: ui-rise 260ms ease both;
+  }
+
+  .ui-skeleton {
+    position: relative;
+    overflow: hidden;
+    background: rgba(30, 41, 59, 0.9);
+  }
+
+  .ui-skeleton::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent 0%, rgba(148, 163, 184, 0.22) 45%, transparent 100%);
+    animation: ui-shimmer 1.2s infinite;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .ui-motion,
+  .ui-card-hover,
+  .ui-btn,
+  .ui-enter,
+  .ui-skeleton::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}
