@@ -189,24 +189,9 @@ function inferSourceType(intent, detectedType) {
     return detectedType;
   }
 
-  if (intent === 'official') {
-    return 'official';
-  }
-
-  if (intent === 'public') {
-    return 'media';
-  }
-
-  if (intent === 'community') {
-    return 'community';
-  }
-
-  if (intent === 'benchmark') {
-    return 'benchmark';
-  }
-
   return 'unknown';
 }
+
 
 function extractPublishedAt(result) {
   const candidates = [

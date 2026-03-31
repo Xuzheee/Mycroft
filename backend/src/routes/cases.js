@@ -129,6 +129,77 @@ function normalizeDiscoverOptions(body = {}) {
   };
 }
 
+const MANUAL_SEARCH_EXCLUDED_TERMS = [
+  '招聘', '校招', '校园', '招生', '学校', '教务', '课程', '培训', '岗位', '报名', '官网入口',
+  '入口', '详细信息', '使用方法', '商用授权', '教程', '宝典', '本地宝', '公考', '国企招聘'
+];
+
+function detectStrictSourceType(url = '', source = '') {
+  const text = `${url} ${source}`.toLowerCase();
+
+  if (/openai\.com|anthropic\.com|google\.com|deepseek\.com|moonshot\.cn|kimi\.com|docs\.|developer\.|api\.|github\.com|huggingface\.co/.test(text)) {
+    return 'official';
+  }
+
+  if (/techcrunch\.com|theverge\.com|reuters\.com|36kr\.com|bloomberg\.com|wsj\.com|venturebeat\.com/.test(text)) {
+    return 'media';
+  }
+
+  if (/reddit\.com|x\.com|twitter\.com|news\.ycombinator\.com|weibo\.com|zhihu\.com/.test(text)) {
+    return 'community';
+  }
+
+  if (/benchmark|leaderboard/.test(text)) {
+    return 'benchmark';
+  }
+
+  return 'unknown';
+}
+
+function isManualSearchRelevant(clue, query, keywordExpansion) {
+  const title = String(clue?.title || '').toLowerCase();
+  const snippet = String(clue?.snippet || '').toLowerCase();
+  const content = String(clue?.content || '').toLowerCase();
+  const source = String(clue?.source || '').toLowerCase();
+  const domain = String(clue?.domain || '').toLowerCase();
+  const text = `${title} ${snippet} ${content} ${source} ${domain}`;
+  const queryText = String(query || '').trim().toLowerCase();
+  const excluded = MANUAL_SEARCH_EXCLUDED_TERMS.some((term) => text.includes(String(term).toLowerCase()));
+  if (excluded) {
+    return false;
+  }
+
+  const candidateTerms = uniqueStrings([
+    ...(keywordExpansion?.seedKeywords || []),
+    ...(keywordExpansion?.aliases || []),
+    ...(keywordExpansion?.companyTerms || []),
+    ...(keywordExpansion?.versionTerms || [])
+  ]).map((item) => String(item || '').trim().toLowerCase()).filter(Boolean);
+
+  const hasQueryMatch = queryText ? text.includes(queryText) : false;
+  const matchedTerms = candidateTerms.filter((term) => text.includes(term));
+  const keywordRelevance = Number(clue?.scoreBreakdown?.keywordRelevance || 0);
+  const strictSourceType = detectStrictSourceType(clue?.url || '', clue?.source || '');
+
+  if (!hasQueryMatch && matchedTerms.length === 0) {
+    return false;
+  }
+
+  if (strictSourceType === 'unknown' && keywordRelevance < 55) {
+    return false;
+  }
+
+  return keywordRelevance >= 32 || matchedTerms.length >= 2 || hasQueryMatch;
+}
+
+function normalizeManualSearchClue(clue, query, keywordExpansion) {
+  return {
+    ...clue,
+    sourceType: detectStrictSourceType(clue?.url || '', clue?.source || ''),
+    manualRelevant: isManualSearchRelevant(clue, query, keywordExpansion)
+  };
+}
+
 function parseReviewAction(value) {
   const action = String(value || '').trim();
   if (['approve_and_start', 'approve_only', 'ignore'].includes(action)) {
@@ -658,7 +729,10 @@ export function createCasesRouter({ progressHub } = {}) {
       ]).slice(0, 6);
 
       const clues = await manualCollector.collect(searchKeywords, timeRange);
-      const rankedClues = [...clues].sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+      const normalizedClues = clues.map((clue) => normalizeManualSearchClue(clue, query, keywordExpansion));
+      const relevantClues = normalizedClues.filter((clue) => clue.manualRelevant);
+      const rankedClues = (relevantClues.length > 0 ? relevantClues : normalizedClues)
+        .sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
       const items = rankedClues.slice(0, limit).map((clue, index) => {
         const sentence = String(clue.content || '').split(/[。.!?]/).map((item) => item.trim()).find(Boolean);
 
