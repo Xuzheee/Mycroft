@@ -4,6 +4,8 @@ import { AgentOrchestrator } from '../agents/orchestrator.js';
 import { CollectorAgent } from '../agents/collector.js';
 import { getReportTemplate, REPORT_TEMPLATES } from '../config/templateRegistry.js';
 import { createAutoCaseEngineFromEnv } from '../services/autoCaseEngine.js';
+import { HotDiscoveryEngine } from '../services/hotDiscoveryEngine.js';
+import { expandKeywords } from '../utils/keywordExpansion.js';
 
 function clampNumber(value, min, max, fallback) {
   const numeric = Number(value);
@@ -94,6 +96,53 @@ function createCasePayload(caseData) {
       start: caseData.time_range_start,
       end: caseData.time_range_end
     }
+  };
+}
+
+function safeParseJsonField(value, fallback = null) {
+  if (value === undefined || value === null || value === '') {
+    return fallback;
+  }
+
+  if (typeof value === 'object') {
+    return value;
+  }
+
+  try {
+    return JSON.parse(String(value));
+  } catch {
+    return fallback;
+  }
+}
+
+function normalizeDiscoverOptions(body = {}) {
+  const sourceTypes = Array.isArray(body.sourceTypes) ? body.sourceTypes.map((item) => String(item || '').trim()).filter(Boolean) : [];
+  const topics = Array.isArray(body.topics) ? body.topics.map((item) => String(item || '').trim()).filter(Boolean) : [];
+
+  return {
+    windowHours: clampNumber(body.windowHours ?? body.window, 6, 72, 24),
+    topics,
+    sourceTypes,
+    minHeatScore: clampNumber(body.minHeatScore, 0, 100, 70),
+    minSourceCount: clampNumber(body.minSourceCount, 1, 20, 3),
+    limit: clampNumber(body.limit, 1, 20, 10)
+  };
+}
+
+function parseReviewAction(value) {
+  const action = String(value || '').trim();
+  if (['approve_and_start', 'approve_only', 'ignore'].includes(action)) {
+    return action;
+  }
+
+  return '';
+}
+
+function serializeCaseRow(caseData) {
+  return {
+    ...caseData,
+    keywords: safeParseJsonField(caseData.keywords, []),
+    discovery_meta: safeParseJsonField(caseData.discovery_meta, null)
   };
 }
 
@@ -554,6 +603,7 @@ export function createCasesRouter({ progressHub } = {}) {
   const router = express.Router();
   const orchestrator = new AgentOrchestrator(process.env.OPENAI_API_KEY);
   const autoCaseEngine = createAutoCaseEngineFromEnv();
+  const hotDiscoveryEngine = new HotDiscoveryEngine(orchestrator.llm);
   const manualCollector = new CollectorAgent(orchestrator.llm, 'manual-search', { role: 'general', perKeywordLimit: 10 });
 
   function publishProgress(caseId, progress) {
@@ -599,8 +649,15 @@ export function createCasesRouter({ progressHub } = {}) {
 
       const timeRange = parseTimeRange(req.body?.timeRange);
       const limit = clampNumber(req.body?.limit, 1, 50, 20);
+      const keywordExpansion = expandKeywords({ seedKeywords: [query], title: query, description: query });
+      const searchKeywords = uniqueStrings([
+        ...keywordExpansion.seedKeywords,
+        ...keywordExpansion.aliases.slice(0, 3),
+        ...keywordExpansion.versionTerms.slice(0, 2),
+        ...keywordExpansion.companyTerms.slice(0, 2)
+      ]).slice(0, 6);
 
-      const clues = await manualCollector.collect([query], timeRange);
+      const clues = await manualCollector.collect(searchKeywords, timeRange);
       const rankedClues = [...clues].sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
       const items = rankedClues.slice(0, limit).map((clue, index) => {
         const sentence = String(clue.content || '').split(/[。.!?]/).map((item) => item.trim()).find(Boolean);
@@ -621,8 +678,7 @@ export function createCasesRouter({ progressHub } = {}) {
       });
 
       const suggestedKeywords = uniqueStrings([
-        query,
-        ...splitTerms(query, 4),
+        ...keywordExpansion.allTerms,
         ...items.flatMap((item) => splitTerms(item.title, 2))
       ]).slice(0, 10);
 
@@ -631,7 +687,14 @@ export function createCasesRouter({ progressHub } = {}) {
         timeRange,
         items,
         suggestedTitle: `${query} 相关动态深度调查`,
-        suggestedKeywords
+        suggestedKeywords,
+        keywordExpansion: {
+          searchKeywords,
+          aliases: keywordExpansion.aliases,
+          versionTerms: keywordExpansion.versionTerms,
+          companyTerms: keywordExpansion.companyTerms,
+          excludeTerms: keywordExpansion.excludeTerms
+        }
       });
     } catch (error) {
       return next(error);
@@ -646,16 +709,21 @@ export function createCasesRouter({ progressHub } = {}) {
       }
 
       const timeRange = parseTimeRange(req.body?.timeRange);
+      const descriptionExpansion = expandKeywords({
+        seedKeywords: splitTerms(description, 8),
+        title: buildDescriptionTitle(description),
+        description
+      });
       const plan = await orchestrator.chief.createPlan({
         title: buildDescriptionTitle(description),
         description,
         timeRange,
-        keywords: splitTerms(description, 8)
+        keywords: descriptionExpansion.allTerms.slice(0, 10)
       });
 
       const suggestedKeywords = uniqueStrings([
         ...parseKeywords(plan?.keywords),
-        ...splitTerms(description, 8)
+        ...descriptionExpansion.allTerms
       ]).slice(0, 10);
 
       const keywordText = suggestedKeywords.join(',').toLowerCase();
@@ -694,6 +762,12 @@ export function createCasesRouter({ progressHub } = {}) {
         timeRange,
         suggestedTitle: buildDescriptionTitle(description),
         suggestedKeywords,
+        keywordExpansion: {
+          aliases: descriptionExpansion.aliases,
+          versionTerms: descriptionExpansion.versionTerms,
+          companyTerms: descriptionExpansion.companyTerms,
+          excludeTerms: descriptionExpansion.excludeTerms
+        },
         directions
       });
     } catch (error) {
@@ -1003,6 +1077,134 @@ export function createCasesRouter({ progressHub } = {}) {
     return res.json({ message: '自动立案规则已更新', rules: updated });
   });
 
+  router.post('/auto/discover', async (req, res, next) => {
+    try {
+      const db = getDatabase();
+      const discoverOptions = normalizeDiscoverOptions(req.body || {});
+      const discovery = await hotDiscoveryEngine.discover(discoverOptions);
+
+      let created = 0;
+      let refreshed = 0;
+      let skipped = 0;
+      const items = [];
+
+      for (const hotspot of discovery.hotspots || []) {
+        const existing = await db.get(
+          `SELECT id, review_status FROM cases
+           WHERE title = ? AND intake_source = 'auto_discovery' AND review_status != 'ignored'
+           ORDER BY created_at DESC LIMIT 1`,
+          [hotspot.title]
+        );
+
+        if (existing) {
+          if (existing.review_status === 'pending_review') {
+            await db.run(
+              `UPDATE cases
+               SET description = ?,
+                   level = ?,
+                   keywords = ?,
+                   time_range_start = ?,
+                   time_range_end = ?,
+                   discovery_meta = ?
+               WHERE id = ?`,
+              [
+                hotspot.description,
+                hotspot.level,
+                JSON.stringify(hotspot.keywords || []),
+                hotspot.timeRange?.start || null,
+                hotspot.timeRange?.end || null,
+                JSON.stringify(hotspot.discoveryMeta || {}),
+                existing.id
+              ]
+            );
+            refreshed += 1;
+          } else {
+            skipped += 1;
+          }
+
+          items.push({
+            caseId: existing.id,
+            title: hotspot.title,
+            description: hotspot.description,
+            reviewStatus: existing.review_status,
+            heatScore: hotspot.heatScore,
+            credibilityScore: hotspot.credibilityScore,
+            sourceCount: hotspot.sourceCount,
+            refreshed: existing.review_status === 'pending_review',
+            skipped: existing.review_status !== 'pending_review'
+          });
+          continue;
+        }
+
+        const result = await db.run(
+          `INSERT INTO cases (
+            title,
+            description,
+            intake_source,
+            review_status,
+            level,
+            status,
+            keywords,
+            time_range_start,
+            time_range_end,
+            discovery_meta
+          ) VALUES (?, ?, 'auto_discovery', 'pending_review', ?, 'queued', ?, ?, ?, ?)`,
+          [
+            hotspot.title,
+            hotspot.description,
+            hotspot.level,
+            JSON.stringify(hotspot.keywords || []),
+            hotspot.timeRange?.start || null,
+            hotspot.timeRange?.end || null,
+            JSON.stringify(hotspot.discoveryMeta || {})
+          ]
+        );
+
+        await db.run(
+          'INSERT INTO agent_logs (case_id, agent_name, action, details) VALUES (?, ?, ?, ?)',
+          [result.lastID, 'system', 'auto_discovery_created', JSON.stringify(hotspot.discoveryMeta || {})]
+        );
+
+        created += 1;
+        items.push({
+          caseId: result.lastID,
+          title: hotspot.title,
+          description: hotspot.description,
+          reviewStatus: 'pending_review',
+          heatScore: hotspot.heatScore,
+          credibilityScore: hotspot.credibilityScore,
+          sourceCount: hotspot.sourceCount,
+          sourceTypes: hotspot.sourceTypes
+        });
+      }
+
+      return res.status(201).json({
+        created,
+        refreshed,
+        skipped,
+        items,
+        filters: discovery.filters
+      });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  router.get('/pending-review', async (req, res, next) => {
+    try {
+      const db = getDatabase();
+      const rows = await db.all(
+        `SELECT * FROM cases
+         WHERE review_status = 'pending_review'
+         ORDER BY created_at DESC, id DESC`
+      );
+
+      return res.json(rows.map(serializeCaseRow));
+    } catch (error) {
+      return next(error);
+    }
+  });
+
   router.post('/auto/intake', async (req, res, next) => {
     try {
       const db = getDatabase();
@@ -1065,8 +1267,7 @@ export function createCasesRouter({ progressHub } = {}) {
       const logs = await db.all('SELECT * FROM agent_logs WHERE case_id = ? ORDER BY created_at ASC', [caseId]);
 
       return res.json({
-        ...caseData,
-        keywords: JSON.parse(caseData.keywords || '[]'),
+        ...serializeCaseRow(caseData),
         clues,
         logs,
         progress: progressHub ? progressHub.getLast(caseId) : null
@@ -1098,6 +1299,81 @@ export function createCasesRouter({ progressHub } = {}) {
       return next(error);
     }
   });
+  router.delete('/:id', async (req, res, next) => {
+    try {
+      const caseId = Number(req.params.id);
+      if (Number.isNaN(caseId)) {
+        return res.status(400).json({ error: '无效的案件ID' });
+      }
+
+      const db = getDatabase();
+      const target = await db.get('SELECT id, title, review_status FROM cases WHERE id = ?', [caseId]);
+      if (!target) {
+        return res.status(404).json({ error: '案件不存在' });
+      }
+
+      await db.run('DELETE FROM cases WHERE id = ?', [caseId]);
+
+      return res.json({
+        message: '案件已永久删除',
+        deletedCaseId: caseId,
+        deletedTitle: target.title,
+        deletedReviewStatus: target.review_status
+      });
+    } catch (error) {
+      return next(error);
+    }
+  });
+  router.patch('/:id/review', async (req, res, next) => {
+    try {
+      const caseId = Number(req.params.id);
+      if (Number.isNaN(caseId)) {
+        return res.status(400).json({ error: '无效的案件ID' });
+      }
+
+      const action = parseReviewAction(req.body?.action);
+      if (!action) {
+        return res.status(400).json({ error: '无效的审核动作' });
+      }
+
+      const db = getDatabase();
+      const caseData = await db.get('SELECT * FROM cases WHERE id = ?', [caseId]);
+      if (!caseData) {
+        return res.status(404).json({ error: '案件不存在' });
+      }
+
+      if (caseData.review_status !== 'pending_review') {
+        return res.status(409).json({ error: '该案件不处于待确认状态' });
+      }
+
+      if (action === 'ignore') {
+        await db.run('UPDATE cases SET review_status = ? WHERE id = ?', ['ignored', caseId]);
+        await db.run(
+          'INSERT INTO agent_logs (case_id, agent_name, action, details) VALUES (?, ?, ?, ?)',
+          [caseId, 'system', 'pending_case_ignored', JSON.stringify({ action })]
+        );
+        return res.json({ message: '待确认案件已忽略', reviewStatus: 'ignored' });
+      }
+
+      await db.run('UPDATE cases SET review_status = ? WHERE id = ?', ['approved', caseId]);
+      await db.run(
+        'INSERT INTO agent_logs (case_id, agent_name, action, details) VALUES (?, ?, ?, ?)',
+        [caseId, 'system', action === 'approve_and_start' ? 'pending_case_approved_and_started' : 'pending_case_approved', JSON.stringify({ action })]
+      );
+
+      if (action === 'approve_and_start') {
+        launchInvestigation(caseId, createCasePayload(caseData));
+      }
+
+      return res.json({
+        message: action === 'approve_and_start' ? '案件已确认并启动调查' : '案件已确认，等待后续处理',
+        reviewStatus: 'approved',
+        autoStarted: action === 'approve_and_start'
+      });
+    } catch (error) {
+      return next(error);
+    }
+  });
 
   router.post('/:id/investigate', async (req, res, next) => {
     try {
@@ -1115,6 +1391,10 @@ export function createCasesRouter({ progressHub } = {}) {
 
       if (caseData.status === 'investigating') {
         return res.json({ message: '调查已在进行中' });
+      }
+
+      if (caseData.review_status === 'pending_review') {
+        return res.status(409).json({ error: '该案件仍待确认，确认后才能启动调查' });
       }
 
       const templateType = getReportTemplate(req.body?.templateType || 'default').id;
@@ -1226,6 +1506,14 @@ export function createCasesRouter({ progressHub } = {}) {
 
   return router;
 }
+
+
+
+
+
+
+
+
 
 
 

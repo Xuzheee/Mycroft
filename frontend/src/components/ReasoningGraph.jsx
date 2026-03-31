@@ -10,28 +10,40 @@ import '@xyflow/react/dist/style.css';
 
 function relationColor(relation) {
   if (relation === 'cause') {
-    return '#ef4444';
+    return '#fb7185';
   }
 
   if (relation === 'effect') {
-    return '#2563eb';
+    return '#22d3ee';
   }
 
   return '#64748b';
 }
 
-function certaintyNodeColor(certainty) {
+function certaintyNodePalette(certainty) {
   const value = Number(certainty || 0);
 
   if (value >= 80) {
-    return '#fee2e2';
+    return {
+      background: 'rgba(20, 83, 45, 0.88)',
+      border: '1px solid rgba(74, 222, 128, 0.38)',
+      color: '#dcfce7'
+    };
   }
 
   if (value >= 50) {
-    return '#fef3c7';
+    return {
+      background: 'rgba(120, 53, 15, 0.88)',
+      border: '1px solid rgba(251, 191, 36, 0.38)',
+      color: '#fef3c7'
+    };
   }
 
-  return '#e2e8f0';
+  return {
+    background: 'rgba(30, 41, 59, 0.92)',
+    border: '1px solid rgba(100, 116, 139, 0.42)',
+    color: '#e2e8f0'
+  };
 }
 
 function buildDepthMap(nodes, edges) {
@@ -107,12 +119,13 @@ function buildFlowElements(graph) {
   }
 
   const positionedNodes = [];
-  const xGap = 260;
-  const yGap = 120;
+  const xGap = 270;
+  const yGap = 126;
 
   for (const [depth, bucket] of [...groups.entries()].sort((a, b) => a[0] - b[0])) {
     bucket.forEach((node, index) => {
       const certainty = Number(node.certainty || 50);
+      const palette = certaintyNodePalette(certainty);
       positionedNodes.push({
         id: node.id,
         data: {
@@ -125,13 +138,14 @@ function buildFlowElements(graph) {
           y: index * yGap
         },
         style: {
-          borderRadius: 12,
-          border: '1px solid #cbd5e1',
-          background: certaintyNodeColor(certainty),
-          color: '#0f172a',
+          borderRadius: 18,
+          border: palette.border,
+          background: palette.background,
+          color: palette.color,
           fontSize: 12,
-          maxWidth: 220,
-          padding: '10px 12px'
+          maxWidth: 236,
+          padding: '12px 14px',
+          boxShadow: '0 18px 38px rgba(2, 6, 23, 0.22)'
         }
       });
     });
@@ -139,7 +153,7 @@ function buildFlowElements(graph) {
 
   const positionedEdges = sourceEdges.map((edge) => {
     const certainty = Number(edge.certainty || 50);
-    const strokeWidth = 1 + Math.round((certainty / 100) * 4);
+    const strokeWidth = 1 + Math.round((certainty / 100) * 3);
 
     return {
       id: edge.id,
@@ -148,7 +162,8 @@ function buildFlowElements(graph) {
       type: 'smoothstep',
       label: edge.label || edge.relation || '',
       markerEnd: {
-        type: MarkerType.ArrowClosed
+        type: MarkerType.ArrowClosed,
+        color: relationColor(edge.relation)
       },
       data: {
         relation: edge.relation,
@@ -160,7 +175,7 @@ function buildFlowElements(graph) {
         strokeWidth
       },
       labelStyle: {
-        fill: '#334155',
+        fill: '#cbd5e1',
         fontSize: 10,
         fontWeight: 600
       }
@@ -178,12 +193,12 @@ export function ReasoningGraph({ graph }) {
   const { nodes, edges } = useMemo(() => buildFlowElements(graph), [graph]);
 
   if (nodes.length === 0) {
-    return <div className="rounded-lg bg-slate-50 p-4 text-sm text-slate-500">暂无可视化推理节点。</div>;
+    return <div className="rounded-2xl border border-slate-800 bg-slate-950/75 p-4 text-sm text-slate-500">暂无可视化推理节点。</div>;
   }
 
   return (
     <div className="space-y-3">
-      <div className="h-[460px] rounded-xl border border-slate-200 bg-white">
+      <div className="h-[460px] overflow-hidden rounded-2xl border border-slate-800 bg-slate-950/88">
         <ReactFlow
           nodes={nodes}
           edges={edges}
@@ -192,6 +207,7 @@ export function ReasoningGraph({ graph }) {
           maxZoom={1.6}
           nodesDraggable={false}
           nodesConnectable={false}
+          style={{ background: 'linear-gradient(180deg, rgba(2,6,23,0.96) 0%, rgba(15,23,42,0.92) 100%)' }}
           onNodeClick={(_, node) => {
             setSelected({
               type: 'node',
@@ -209,22 +225,35 @@ export function ReasoningGraph({ graph }) {
             });
           }}
         >
-          <MiniMap pannable zoomable />
-          <Controls />
-          <Background gap={24} color="#e2e8f0" />
+          <MiniMap
+            pannable
+            zoomable
+            style={{ background: '#0f172a', border: '1px solid rgba(51,65,85,0.72)' }}
+            nodeStrokeColor={() => '#1e293b'}
+            nodeColor={() => '#22d3ee'}
+          />
+          <Controls
+            style={{
+              background: 'rgba(15, 23, 42, 0.9)',
+              border: '1px solid rgba(51, 65, 85, 0.72)',
+              borderRadius: 12,
+              overflow: 'hidden'
+            }}
+          />
+          <Background gap={24} color="rgba(71,85,105,0.38)" />
         </ReactFlow>
       </div>
 
-      <div className="rounded-lg border border-slate-100 bg-slate-50 p-3 text-sm text-slate-700">
+      <div className="rounded-2xl border border-slate-800 bg-slate-950/75 p-4 text-sm text-slate-300">
         {selected ? (
-          <div className="space-y-1">
-            <p className="font-semibold text-slate-900">{selected.type === 'node' ? '节点详情' : '连线详情'}</p>
+          <div className="space-y-2">
+            <p className="font-semibold text-slate-50">{selected.type === 'node' ? '节点详情' : '连线详情'}</p>
             <p>名称：{selected.label}</p>
             <p>确定性：{selected.certainty ?? '-'}%</p>
             <p>说明：{selected.detail}</p>
           </div>
         ) : (
-          <p>点击图中的节点或连线可查看细节与证据。</p>
+          <p className="text-slate-500">点击图中的节点或连线可查看细节与证据。</p>
         )}
       </div>
     </div>

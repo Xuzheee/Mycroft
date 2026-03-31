@@ -1,36 +1,10 @@
 import { useEffect, useMemo } from 'react';
 import { useCaseStore } from '../store/caseStore';
-import { formatDateTime, getStatusMeta, getTruthMeta } from '../utils/labels';
-
-function parseKeywords(raw) {
-  if (Array.isArray(raw)) {
-    return raw.filter(Boolean).map((item) => String(item).trim()).filter(Boolean);
-  }
-
-  if (typeof raw === 'string') {
-    const trimmed = raw.trim();
-
-    if (!trimmed) {
-      return [];
-    }
-
-    try {
-      const parsed = JSON.parse(trimmed);
-      if (Array.isArray(parsed)) {
-        return parsed.map((item) => String(item || '').trim()).filter(Boolean);
-      }
-    } catch {
-      // ignore
-    }
-
-    return trimmed
-      .split(/[，,\s]+/)
-      .map((item) => item.trim())
-      .filter(Boolean);
-  }
-
-  return [];
-}
+import { OverviewFilterBar } from './overview/OverviewFilterBar';
+import { OverviewHeader } from './overview/OverviewHeader';
+import { OverviewKpiGrid } from './overview/OverviewKpiGrid';
+import { OverviewOpsPanel } from './overview/OverviewOpsPanel';
+import { OverviewTaskCard } from './overview/OverviewTaskCard';
 
 function levelPriority(level) {
   if (level === 'S') return 0;
@@ -88,14 +62,12 @@ function buildFallbackTrend(cases, windowDays = 7) {
   for (const item of cases || []) {
     const createdKey = toDateKey(item?.created_at);
     if (createdKey && map.has(createdKey)) {
-      const current = map.get(createdKey);
-      current.created += 1;
+      map.get(createdKey).created += 1;
     }
 
     const completedKey = toDateKey(item?.completed_at);
     if (completedKey && map.has(completedKey)) {
-      const current = map.get(completedKey);
-      current.completed += 1;
+      map.get(completedKey).completed += 1;
     }
   }
 
@@ -168,21 +140,6 @@ function buildFallbackSummary(cases) {
   };
 }
 
-function truthLabel(level) {
-  if (level === 'verified') return '已证实';
-  if (level === 'partial') return '部分真实';
-  if (level === 'hype') return '高炒作';
-  return '待验证';
-}
-
-function shortDay(dayKey) {
-  if (!dayKey || !/^\d{4}-\d{2}-\d{2}$/.test(dayKey)) {
-    return dayKey || '-';
-  }
-
-  return dayKey.slice(5);
-}
-
 function sortCasesForBoard(a, b) {
   const statusDiff = statusPriority(a.status) - statusPriority(b.status);
   if (statusDiff !== 0) {
@@ -197,15 +154,26 @@ function sortCasesForBoard(a, b) {
   return safeDateValue(b.created_at) - safeDateValue(a.created_at);
 }
 
-export function CaseList({ onSelectCase }) {
-  const { cases, loading, error, listFilter, fetchCases, overview, fetchOverview } = useCaseStore((state) => ({
+export function CaseList({
+  onSelectCase,
+  onOpenCreate,
+  onOpenAuto,
+  listFilter = { archived: 'exclude', status: 'all', search: '' },
+  commandSearch,
+  setCommandSearch,
+  onSubmitSearch,
+  onResetFilters,
+  onApplyFilter,
+  onOpenReport
+}) {
+  const { cases, loading, error, fetchCases, overview, fetchOverview, deleteCase } = useCaseStore((state) => ({
     cases: state.cases,
     loading: state.loading,
     error: state.error,
-    listFilter: state.listFilter,
     fetchCases: state.fetchCases,
     overview: state.overview,
-    fetchOverview: state.fetchOverview
+    fetchOverview: state.fetchOverview,
+    deleteCase: state.deleteCase
   }));
 
   useEffect(() => {
@@ -227,7 +195,6 @@ export function CaseList({ onSelectCase }) {
   }, [fetchCases, fetchOverview]);
 
   const boardCases = useMemo(() => [...cases].sort(sortCasesForBoard), [cases]);
-
   const fallback = useMemo(() => buildFallbackSummary(cases), [cases]);
 
   const snapshot = useMemo(() => {
@@ -246,9 +213,15 @@ export function CaseList({ onSelectCase }) {
     return fallback.snapshot;
   }, [fallback.snapshot, overview?.snapshot]);
 
-  const levelStats = useMemo(() => normalizeDistribution(overview?.distribution?.level, fallback.levelStats), [fallback.levelStats, overview?.distribution?.level]);
+  const levelStats = useMemo(
+    () => normalizeDistribution(overview?.distribution?.level, fallback.levelStats),
+    [fallback.levelStats, overview?.distribution?.level]
+  );
 
-  const truthStats = useMemo(() => normalizeDistribution(overview?.distribution?.truth, fallback.truthStats), [fallback.truthStats, overview?.distribution?.truth]);
+  const truthStats = useMemo(
+    () => normalizeDistribution(overview?.distribution?.truth, fallback.truthStats),
+    [fallback.truthStats, overview?.distribution?.truth]
+  );
 
   const sourceStats = useMemo(
     () => normalizeDistribution(overview?.distribution?.sourceType, { official: 0, media: 0, community: 0, benchmark: 0, unknown: 0 }),
@@ -283,75 +256,32 @@ export function CaseList({ onSelectCase }) {
     [boardCases]
   );
 
-  const filterSummary = useMemo(() => {
-    const statusText =
-      listFilter.status === 'all'
-        ? '全部状态'
-        : listFilter.status === 'queued'
-          ? '待调查'
-          : listFilter.status === 'investigating'
-            ? '调查中'
-            : listFilter.status === 'completed'
-              ? '已完成'
-              : '失败';
-
-    const archivedText =
-      listFilter.archived === 'only'
-        ? '仅已归档'
-        : listFilter.archived === 'all'
-          ? '包含归档'
-          : '仅未归档';
-
-    return `${statusText} · ${archivedText}`;
-  }, [listFilter.archived, listFilter.status]);
-
-  const summaryCards = useMemo(
-    () => [
-      {
-        id: 'total',
-        label: '总案件数',
-        value: snapshot.total,
-        hint: `活跃 ${snapshot.active} / 归档 ${snapshot.archived}`,
-        accent: 'text-cyan-300 border-cyan-500/40'
-      },
-      {
-        id: 'investigating',
-        label: '调查中',
-        value: snapshot.investigating,
-        hint: '优先关注进行中案件',
-        accent: 'text-sky-300 border-sky-500/40'
-      },
-      {
-        id: 'completed',
-        label: '已完成',
-        value: snapshot.completed,
-        hint: '可进入报告终端复盘',
-        accent: 'text-emerald-300 border-emerald-500/40'
-      },
-      {
-        id: 'backlog',
-        label: '待调查 / 失败',
-        value: `${snapshot.queued} / ${snapshot.failed}`,
-        hint: '等待排期或需重跑',
-        accent: 'text-amber-300 border-amber-500/40'
-      },
-      {
-        id: 'sa-rate',
-        label: 'S/A 占比',
-        value: `${snapshot.total > 0 ? Math.round(((toNumber(levelStats.S) + toNumber(levelStats.A)) / snapshot.total) * 100) : 0}%`,
-        hint: `S ${toNumber(levelStats.S)} / A ${toNumber(levelStats.A)}`,
-        accent: 'text-fuchsia-300 border-fuchsia-500/40'
-      },
-      {
-        id: 'verified-rate',
-        label: '已证实占比',
-        value: `${snapshot.total > 0 ? Math.round((toNumber(truthStats.verified) / snapshot.total) * 100) : 0}%`,
-        hint: `待验证 ${toNumber(truthStats.unknown)}`,
-        accent: 'text-teal-300 border-teal-500/40'
-      }
-    ],
-    [levelStats.A, levelStats.S, snapshot.active, snapshot.archived, snapshot.completed, snapshot.failed, snapshot.investigating, snapshot.queued, snapshot.total, truthStats.unknown, truthStats.verified]
+  const autoCreatedTotal = useMemo(
+    () => trend.reduce((sum, item) => sum + toNumber(item.autoCreated), 0),
+    [trend]
   );
+
+  const createdTotal = useMemo(
+    () => trend.reduce((sum, item) => sum + toNumber(item.created), 0),
+    [trend]
+  );
+
+  const summaryCards = useMemo(() => {
+    const highPriorityRate = snapshot.total > 0 ? Math.round(((toNumber(levelStats.S) + toNumber(levelStats.A)) / snapshot.total) * 100) : 0;
+    const verifiedRate = snapshot.total > 0 ? Math.round((toNumber(truthStats.verified) / snapshot.total) * 100) : 0;
+    const autoDiscoveryRate = createdTotal > 0 ? Math.round((autoCreatedTotal / createdTotal) * 100) : 0;
+
+    return [
+      { id: 'active', label: '活跃调查', value: snapshot.active, hint: `总量 ${snapshot.total} / 归档 ${snapshot.archived}`, tone: 'cyan' },
+      { id: 'investigating', label: '进行中', value: snapshot.investigating, hint: '优先处理当前活跃案件', tone: 'cyan' },
+      { id: 'completed', label: '已完成', value: snapshot.completed, hint: '可进入报告中心复盘', tone: 'emerald' },
+      { id: 'queued', label: '待处理', value: snapshot.queued, hint: `失败 ${snapshot.failed} 需重跑`, tone: 'amber' },
+      { id: 'archived', label: '已归档', value: snapshot.archived, hint: '已沉淀到历史库', tone: 'slate' },
+      { id: 'priority', label: '高优先级占比', value: `${highPriorityRate}%`, hint: `S ${toNumber(levelStats.S)} / A ${toNumber(levelStats.A)}`, tone: 'rose' },
+      { id: 'verified', label: '证实率', value: `${verifiedRate}%`, hint: `待验证 ${toNumber(truthStats.unknown)}`, tone: 'emerald' },
+      { id: 'auto', label: '自动发现占比', value: `${autoDiscoveryRate}%`, hint: `近 7 日自动建档 ${autoCreatedTotal}`, tone: 'amber' }
+    ];
+  }, [autoCreatedTotal, createdTotal, levelStats.A, levelStats.S, snapshot.active, snapshot.archived, snapshot.completed, snapshot.failed, snapshot.investigating, snapshot.queued, snapshot.total, truthStats.unknown, truthStats.verified]);
 
   if (loading && cases.length === 0) {
     return (
@@ -380,183 +310,68 @@ export function CaseList({ onSelectCase }) {
 
   return (
     <div className="space-y-6 ui-enter">
-      <section className="ui-card ui-card-hover rounded-3xl border-cyan-500/30 bg-slate-900/60 p-5 shadow-soft">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="text-xs uppercase tracking-[0.18em] text-cyan-300/80">Command Snapshot</p>
-            <h2 className="text-2xl font-bold text-slate-100">战情总览</h2>
-            <p className="text-xs text-slate-400">数据来源：案件库实时统计 + 后端概览接口（可降级）</p>
-          </div>
+      <OverviewHeader onAuto={onOpenAuto} onCreate={onOpenCreate} />
 
-          <div className="rounded-xl border border-slate-700 bg-slate-900/85 px-3 py-2 text-xs text-slate-400">
-            <p>筛选快照：{filterSummary}</p>
-            <p>
-              时间窗口：
-              {overview?.range?.start && overview?.range?.end ? `${overview.range.start} ~ ${overview.range.end}` : '最近 7 天'}
-            </p>
-          </div>
-        </div>
+      <OverviewKpiGrid cards={summaryCards} />
 
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
-          {summaryCards.map((card) => (
-            <article key={card.id} className={`ui-card ui-card-hover rounded-2xl border bg-slate-950/55 p-4 ${card.accent}`}>
-              <p className="text-xs text-slate-400">{card.label}</p>
-              <p className="mt-1 text-2xl font-bold">{card.value}</p>
-              <p className="mt-1 text-[11px] text-slate-500">{card.hint}</p>
-            </article>
-          ))}
-        </div>
-      </section>
+      <OverviewFilterBar
+        commandSearch={commandSearch}
+        setCommandSearch={setCommandSearch}
+        listFilter={listFilter}
+        onStatusChange={(status) => onApplyFilter?.({ status }, true)}
+        onArchivedChange={(archived) => onApplyFilter?.({ archived }, true)}
+        onSubmitSearch={onSubmitSearch}
+        onReset={onResetFilters}
+      />
 
-      <section className="grid gap-5 xl:grid-cols-12">
-        <div className="space-y-4 xl:col-span-8">
-          <div className="ui-card rounded-3xl border-slate-700 bg-slate-900/65 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-lg font-bold text-slate-100">主战场案件板</h3>
-              <p className="text-xs text-slate-400">排序：调查中优先 → 高等级优先 → 最新优先</p>
+      <section className="grid gap-5 xl:grid-cols-[minmax(0,1.55fr)_minmax(320px,0.9fr)]">
+        <div className="space-y-4">
+          <section className="ui-card rounded-2xl border-slate-800/90 bg-slate-900/78 p-5">
+            <div className="flex flex-wrap items-end justify-between gap-2">
+              <div>
+                <p className="font-['JetBrains_Mono',monospace] text-[11px] uppercase tracking-[0.32em] text-cyan-300/70">
+                  Priority Queue
+                </p>
+                <h3 className="mt-1 text-xl font-semibold text-slate-100">重点调查任务</h3>
+              </div>
+              <p className="text-xs text-slate-500">按进行状态、优先级与最近更新时间排序</p>
             </div>
-          </div>
+          </section>
 
           {boardCases.length === 0 ? (
-            <div className="ui-card rounded-3xl border-slate-700 bg-slate-900/65 p-7 text-slate-300 shadow-soft">
+            <div className="ui-card rounded-2xl border-slate-800/90 bg-slate-900/78 p-7 text-slate-300 shadow-soft">
               暂无案件，点击右上角“手动立案”开始调查。
             </div>
           ) : (
-            <div className="grid gap-4">
-              {boardCases.map((item) => {
-                const statusMeta = getStatusMeta(item.status, item.archived_at);
-                const truthMeta = getTruthMeta(item.truth_level);
-                const keywords = parseKeywords(item.keywords).slice(0, 8);
-                const hypeScore = Number(item.hype_score ?? 0);
-
-                return (
-                  <article key={item.id} className="ui-card ui-card-hover relative overflow-hidden rounded-3xl border-slate-700 bg-slate-900/75 p-5 shadow-soft">
-                    <div className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-cyan-500/0 via-cyan-400/80 to-cyan-500/0" />
-
-                    <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
-                      <div>
-                        <h4 className="text-lg font-bold text-slate-100">#{item.id} {item.title}</h4>
-                        <p className="mt-1 text-xs text-slate-400">创建于 {formatDateTime(item.created_at)}</p>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2 text-xs">
-                        <span className={`rounded-full px-3 py-1 font-semibold ${statusMeta.className}`}>{statusMeta.label}</span>
-                        <span className="rounded-full border border-slate-600 bg-slate-800 px-3 py-1 text-slate-200">级别：{item.level}</span>
-                        <span className={`rounded-full px-3 py-1 ${truthMeta.className}`}>真相：{truthMeta.label}</span>
-                      </div>
-                    </div>
-
-                    <p className="mb-3 text-sm leading-7 text-slate-300">{item.description || '暂无描述'}</p>
-
-                    <div className="mb-3 rounded-2xl border border-slate-700 bg-slate-950/50 p-3">
-                      <div className="mb-1 flex items-center justify-between text-xs text-slate-400">
-                        <span>炒作指数</span>
-                        <span>{hypeScore}/100</span>
-                      </div>
-                      <div className="h-2 overflow-hidden rounded-full bg-slate-800">
-                        <div
-                          className={`h-full ${hypeScore >= 70 ? 'bg-rose-500' : hypeScore >= 40 ? 'bg-amber-500' : 'bg-emerald-500'}`}
-                          style={{ width: `${Math.max(0, Math.min(100, hypeScore))}%` }}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="mb-4 flex flex-wrap gap-2 text-xs">
-                      {keywords.length > 0 ? keywords.map((keyword) => (
-                        <span key={`${item.id}-${keyword}`} className="rounded-full border border-cyan-600/35 bg-cyan-500/10 px-2 py-1 text-cyan-200">
-                          {keyword}
-                        </span>
-                      )) : <span className="rounded-full border border-slate-700 px-2 py-1 text-slate-400">暂无关键词</span>}
-
-                      {item.archived_at ? (
-                        <span className="rounded-full border border-slate-600 bg-slate-800 px-2 py-1 text-slate-300">
-                          已归档：{formatDateTime(item.archived_at)}
-                        </span>
-                      ) : null}
-                    </div>
-
-                    <div className="flex items-center justify-between">
-                      <p className="text-xs text-slate-500">真相等级：{truthLabel(item.truth_level)}</p>
-                      <button
-                        type="button"
-                        onClick={() => onSelectCase(item.id)}
-                        className="ui-btn ui-btn-primary"
-                      >
-                        进入案件
-                      </button>
-                    </div>
-                  </article>
-                );
-              })}
+            <div className="space-y-4">
+              {boardCases.map((item) => (
+                <OverviewTaskCard
+                  key={item.id}
+                  item={item}
+                  onSelectCase={onSelectCase}
+                  onOpenReport={onOpenReport}
+                  onDeleteCase={deleteCase}
+                />
+              ))}
             </div>
           )}
         </div>
 
-        <aside className="space-y-4 xl:col-span-4">
-          <section className="ui-card ui-card-hover rounded-3xl border-slate-700 bg-slate-900/70 p-4 shadow-soft">
-            <h3 className="mb-3 text-sm font-semibold text-slate-100">近 7 日趋势雷达</h3>
-            <div className="space-y-2 text-xs">
-              {trend.map((item) => (
-                <div key={item.day} className="rounded-xl border border-slate-700 bg-slate-950/55 p-2">
-                  <div className="mb-1 flex items-center justify-between text-slate-400">
-                    <span>{shortDay(item.day)}</span>
-                    <span>建档 {item.created} / 结案 {item.completed} / 自动 {item.autoCreated}</span>
-                  </div>
-
-                  <div className="space-y-1">
-                    <div className="h-1.5 overflow-hidden rounded-full bg-slate-800">
-                      <div className="h-full bg-cyan-400" style={{ width: `${Math.round((item.created / trendMax) * 100)}%` }} />
-                    </div>
-                    <div className="h-1.5 overflow-hidden rounded-full bg-slate-800">
-                      <div className="h-full bg-emerald-400" style={{ width: `${Math.round((item.completed / trendMax) * 100)}%` }} />
-                    </div>
-                    <div className="h-1.5 overflow-hidden rounded-full bg-slate-800">
-                      <div className="h-full bg-amber-400" style={{ width: `${Math.round((item.autoCreated / trendMax) * 100)}%` }} />
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </section>
-
-          <section className="ui-card ui-card-hover rounded-3xl border-slate-700 bg-slate-900/70 p-4 shadow-soft">
-            <h3 className="mb-3 text-sm font-semibold text-slate-100">来源结构分布</h3>
-            <div className="space-y-2 text-xs text-slate-300">
-              <p className="rounded-lg bg-slate-800/80 px-3 py-2">等级分布：S {toNumber(levelStats.S)} / A {toNumber(levelStats.A)} / B {toNumber(levelStats.B)} / C {toNumber(levelStats.C)}</p>
-              <p className="rounded-lg bg-slate-800/80 px-3 py-2">真相分布：已证实 {toNumber(truthStats.verified)} / 部分真实 {toNumber(truthStats.partial)} / 高炒作 {toNumber(truthStats.hype)} / 待验证 {toNumber(truthStats.unknown)}</p>
-              <p className="rounded-lg bg-slate-800/80 px-3 py-2">线索来源：官方 {toNumber(sourceStats.official)} / 媒体 {toNumber(sourceStats.media)} / 社区 {toNumber(sourceStats.community)} / 评测 {toNumber(sourceStats.benchmark)}</p>
-              <p className="rounded-lg bg-slate-800/80 px-3 py-2">当前筛选：{filterSummary}</p>
-            </div>
-          </section>
-
-          <section className="ui-card ui-card-hover rounded-3xl border-slate-700 bg-slate-900/70 p-4 shadow-soft">
-            <h3 className="mb-3 text-sm font-semibold text-slate-100">高热案件信号</h3>
-            <p className="mb-2 text-xs text-slate-400">按炒作指数排序，帮助你快速查看当前传播最热的案件。</p>
-
-            {highlightedCases.length > 0 ? (
-              <div className="space-y-2">
-                {highlightedCases.map((item) => (
-                  <button
-                    type="button"
-                    key={`highlight-${item.id}`}
-                    onClick={() => onSelectCase(item.id)}
-                    className="ui-motion w-full rounded-xl border border-slate-700 bg-slate-800/80 p-3 text-left text-xs text-slate-300 hover:border-cyan-500/45 hover:bg-slate-800"
-                  >
-                    <p className="font-semibold text-slate-100">#{item.id} {item.title}</p>
-                    <p className="mt-1">状态：{getStatusMeta(item.status, item.archived_at).label} · 炒作指数：{item.hype_score ?? 0}</p>
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <p className="text-xs text-slate-500">暂无重点案件。</p>
-            )}
-          </section>
-
-          {error ? <p className="rounded-xl border border-rose-700 bg-rose-900/40 p-3 text-xs text-rose-200">{error}</p> : null}
-        </aside>
+        <OverviewOpsPanel
+          snapshot={snapshot}
+          trend={trend}
+          trendMax={trendMax}
+          highlightedCases={highlightedCases}
+          truthStats={truthStats}
+          sourceStats={sourceStats}
+          onSelectCase={onSelectCase}
+        />
       </section>
+
+      {error ? <p className="rounded-xl border border-rose-700 bg-rose-900/40 p-3 text-xs text-rose-200">{error}</p> : null}
     </div>
   );
 }
+
 
 

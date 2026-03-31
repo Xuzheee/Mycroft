@@ -12,8 +12,17 @@ async function ensureCaseColumns(database) {
   const columns = await database.all('PRAGMA table_info(cases)');
   const columnNames = new Set(columns.map((column) => column.name));
 
-  if (!columnNames.has('archived_at')) {
-    await database.exec('ALTER TABLE cases ADD COLUMN archived_at DATETIME;');
+  const additions = [
+    ['archived_at', 'DATETIME'],
+    ['intake_source', "TEXT NOT NULL DEFAULT 'manual'"],
+    ['review_status', "TEXT NOT NULL DEFAULT 'approved'"],
+    ['discovery_meta', 'TEXT']
+  ];
+
+  for (const [columnName, sqlType] of additions) {
+    if (!columnNames.has(columnName)) {
+      await database.exec(`ALTER TABLE cases ADD COLUMN ${columnName} ${sqlType};`);
+    }
   }
 }
 
@@ -29,6 +38,12 @@ async function ensureClueColumns(database) {
     ['query_intent', 'TEXT'],
     ['published_at', 'DATETIME'],
     ['score', 'INTEGER'],
+    ['source_score', 'INTEGER'],
+    ['relevance_score', 'INTEGER'],
+    ['freshness_score', 'INTEGER'],
+    ['traceability_score', 'INTEGER'],
+    ['duplicate_penalty', 'INTEGER'],
+    ['matched_keywords', 'TEXT'],
     ['relevance', 'INTEGER'],
     ['keep_flag', 'INTEGER'],
     ['stance', 'TEXT'],
@@ -46,8 +61,24 @@ async function ensureClueColumns(database) {
 
 async function ensureIndexes(database) {
   await database.exec('CREATE INDEX IF NOT EXISTS idx_cases_archived_at ON cases(archived_at);');
+  await database.exec('CREATE INDEX IF NOT EXISTS idx_cases_review_status ON cases(review_status);');
+  await database.exec('CREATE INDEX IF NOT EXISTS idx_cases_intake_source ON cases(intake_source);');
   await database.exec('CREATE INDEX IF NOT EXISTS idx_clues_case_source_type ON clues(case_id, source_type);');
   await database.exec('CREATE INDEX IF NOT EXISTS idx_clues_case_keep_flag ON clues(case_id, keep_flag);');
+}
+
+function resolveDatabasePath() {
+  const rootDir = path.resolve(__dirname, '../../..');
+  const explicitPath = String(process.env.DATABASE_PATH || '').trim();
+  const dataDirEnv = String(process.env.DATA_DIR || '').trim();
+  const fallbackDataDir = path.join(rootDir, 'data');
+  const dataDir = dataDirEnv ? path.resolve(dataDirEnv) : fallbackDataDir;
+
+  if (explicitPath) {
+    return path.resolve(explicitPath);
+  }
+
+  return path.join(dataDir, 'detective.db');
 }
 
 export async function initDatabase() {
@@ -55,9 +86,8 @@ export async function initDatabase() {
     return db;
   }
 
-  const rootDir = path.resolve(__dirname, '../../..');
-  const dataDir = path.join(rootDir, 'data');
-  const dbPath = path.join(dataDir, 'detective.db');
+  const dbPath = resolveDatabasePath();
+  const dataDir = path.dirname(dbPath);
   const schemaPath = path.join(__dirname, 'schema.sql');
 
   fs.mkdirSync(dataDir, { recursive: true });
@@ -74,6 +104,8 @@ export async function initDatabase() {
   await ensureCaseColumns(db);
   await ensureClueColumns(db);
   await ensureIndexes(db);
+
+  console.log(`SQLite database path: ${dbPath}`);
 
   return db;
 }

@@ -4,6 +4,9 @@ CREATE TABLE IF NOT EXISTS cases (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   title TEXT NOT NULL,
   description TEXT,
+  intake_source TEXT NOT NULL DEFAULT 'manual',
+  review_status TEXT NOT NULL DEFAULT 'approved',
+  discovery_meta TEXT,
   level TEXT NOT NULL DEFAULT 'A' CHECK(level IN ('S', 'A', 'B', 'C')),
   status TEXT NOT NULL DEFAULT 'queued' CHECK(status IN ('queued', 'investigating', 'completed', 'failed')),
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -29,6 +32,12 @@ CREATE TABLE IF NOT EXISTS clues (
   query_intent TEXT,
   published_at DATETIME,
   score INTEGER,
+  source_score INTEGER,
+  relevance_score INTEGER,
+  freshness_score INTEGER,
+  traceability_score INTEGER,
+  duplicate_penalty INTEGER,
+  matched_keywords TEXT,
   type TEXT CHECK(type IN ('key', 'support', 'background', 'noise')),
   credibility INTEGER CHECK(credibility BETWEEN 1 AND 5),
   relevance INTEGER CHECK(relevance BETWEEN 1 AND 5),
@@ -75,4 +84,3 @@ CREATE INDEX IF NOT EXISTS idx_cases_status ON cases(status);
 CREATE INDEX IF NOT EXISTS idx_clues_case_id ON clues(case_id);
 CREATE INDEX IF NOT EXISTS idx_reports_case_id ON reports(case_id);
 CREATE INDEX IF NOT EXISTS idx_logs_case_id ON agent_logs(case_id);
-

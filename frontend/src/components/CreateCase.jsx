@@ -133,7 +133,7 @@ function StepBadge({ active, done, index, label }) {
   return (
     <div className="flex items-center gap-2">
       <div className={`rounded-full px-2 py-1 text-xs font-semibold ${className}`}>{index}</div>
-      <span className="text-xs text-slate-400">{label}</span>
+      <span className="text-[11px] uppercase tracking-[0.14em] text-slate-500">{label}</span>
     </div>
   );
 }
@@ -626,10 +626,11 @@ export function CreateCase({ onClose, onCreated }) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/78 p-4 backdrop-blur-sm">
-      <form className="ui-card ui-enter max-h-[94vh] w-full max-w-5xl overflow-y-auto rounded-3xl border-slate-700/90 bg-slate-950/96 p-6 text-slate-100" onSubmit={handleCreate}>
-        <div className="mb-5 flex items-start justify-between">
+      <form className="ui-card ui-enter max-h-[94vh] w-full max-w-5xl overflow-y-auto rounded-[1.75rem] border-slate-800/90 bg-slate-950/96 p-6 text-slate-100 shadow-[0_32px_80px_rgba(2,6,23,0.48)]" onSubmit={handleCreate}>
+        <div className="mb-5 flex items-start justify-between gap-4">
           <div>
-            <h2 className="ui-title-glow text-2xl font-bold text-slate-100">手动立案（增强模式）</h2>
+            <p className="ui-eyebrow">Case Intake</p>
+            <h2 className="ui-title-glow mt-2 text-2xl font-bold text-slate-100">手动立案（增强模式）</h2>
             <p className="text-sm text-slate-400">三步完成：输入线索 → 预分析勾选 → 确认立案。</p>
           </div>
           <button type="button" className="ui-btn ui-btn-secondary" onClick={onClose}>
@@ -637,7 +638,7 @@ export function CreateCase({ onClose, onCreated }) {
           </button>
         </div>
 
-        <div className="mb-6 flex flex-wrap gap-3 rounded-2xl border border-slate-700 bg-slate-900/75 p-3">
+        <div className="mb-6 flex flex-wrap gap-3 rounded-2xl border border-slate-800 bg-slate-900/80 p-3">
           <StepBadge index="1" label="输入方式" active={step === 1} done={step > 1} />
           <StepBadge index="2" label="预分析" active={step === 2} done={step > 2} />
           <StepBadge index="3" label="确认立案" active={step === 3} done={false} />
@@ -1006,6 +1007,9 @@ export function CreateCase({ onClose, onCreated }) {
     </div>
   );
 }
+
+
+
 
 
 

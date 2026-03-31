@@ -146,8 +146,8 @@ export class AutoCaseEngine {
     const level = ['S', 'A', 'B', 'C'].includes(signal?.level) ? signal.level : this.defaultLevel;
 
     const result = await db.run(
-      `INSERT INTO cases (title, description, level, status, keywords, time_range_start, time_range_end)
-       VALUES (?, ?, ?, 'queued', ?, ?, ?)`,
+      `INSERT INTO cases (title, description, intake_source, review_status, level, status, keywords, time_range_start, time_range_end)
+       VALUES (?, ?, 'auto_signal', 'approved', ?, 'queued', ?, ?, ?)`,
       [title, description, level, JSON.stringify(keywords), timeRange.start, timeRange.end]
     );
 
@@ -178,3 +178,4 @@ export function createAutoCaseEngineFromEnv() {
     autoStart: process.env.AUTO_CASE_AUTO_START
   });
 }
+

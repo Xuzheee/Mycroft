@@ -170,6 +170,7 @@ export class AgentOrchestrator {
       const clueIdByKey = new Map();
 
       for (const clue of allClues) {
+        const scoreBreakdown = clue.scoreBreakdown || {};
         const insertResult = await db.run(
           `INSERT INTO clues (
             case_id,
@@ -183,10 +184,16 @@ export class AgentOrchestrator {
             query_intent,
             published_at,
             score,
+            source_score,
+            relevance_score,
+            freshness_score,
+            traceability_score,
+            duplicate_penalty,
+            matched_keywords,
             type,
             credibility,
             collector
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             caseId,
             clue.title || '',
@@ -199,6 +206,12 @@ export class AgentOrchestrator {
             clue.queryIntent || 'unknown',
             clue.publishedAt || null,
             Number.isFinite(Number(clue.score)) ? Number(clue.score) : null,
+            Number.isFinite(Number(scoreBreakdown.sourceCredibility)) ? Number(scoreBreakdown.sourceCredibility) : null,
+            Number.isFinite(Number(scoreBreakdown.keywordRelevance)) ? Number(scoreBreakdown.keywordRelevance) : null,
+            Number.isFinite(Number(scoreBreakdown.freshness)) ? Number(scoreBreakdown.freshness) : null,
+            Number.isFinite(Number(scoreBreakdown.traceability)) ? Number(scoreBreakdown.traceability) : null,
+            Number.isFinite(Number(scoreBreakdown.duplicationPenalty)) ? Number(scoreBreakdown.duplicationPenalty) : null,
+            Array.isArray(clue.matchedTerms) ? JSON.stringify(clue.matchedTerms) : null,
             'support',
             Number.isFinite(Number(clue.credibility)) ? Number(clue.credibility) : 3,
             clue.collector || clue.source || 'collector'
@@ -256,9 +269,10 @@ export class AgentOrchestrator {
           continue;
         }
 
+        const qualitySnapshot = clue.qualitySnapshot || {};
         await db.run(
           `UPDATE clues
-           SET credibility = ?, relevance = ?, keep_flag = ?, stance = ?, validation_reason = ?, validated_at = ?
+           SET credibility = ?, relevance = ?, keep_flag = ?, stance = ?, validation_reason = ?, validated_at = ?, score = ?, source_score = ?, relevance_score = ?, freshness_score = ?, traceability_score = ?, duplicate_penalty = ?, matched_keywords = ?
            WHERE id = ?`,
           [
             Number.isFinite(Number(clue.credibility)) ? Number(clue.credibility) : 3,
@@ -267,6 +281,13 @@ export class AgentOrchestrator {
             clue.stance || 'neutral',
             clue.validationReason || '',
             validatedAt,
+            Number.isFinite(Number(qualitySnapshot.finalScore)) ? Number(qualitySnapshot.finalScore) : Number.isFinite(Number(clue.score)) ? Number(clue.score) : null,
+            Number.isFinite(Number(qualitySnapshot.sourceCredibility)) ? Number(qualitySnapshot.sourceCredibility) : null,
+            Number.isFinite(Number(qualitySnapshot.keywordRelevance)) ? Number(qualitySnapshot.keywordRelevance) : null,
+            Number.isFinite(Number(qualitySnapshot.freshness)) ? Number(qualitySnapshot.freshness) : null,
+            Number.isFinite(Number(qualitySnapshot.traceability)) ? Number(qualitySnapshot.traceability) : null,
+            Number.isFinite(Number(qualitySnapshot.duplicationPenalty)) ? Number(qualitySnapshot.duplicationPenalty) : null,
+            Array.isArray(clue.matchedTerms) ? JSON.stringify(clue.matchedTerms) : null,
             clueId
           ]
         );
@@ -350,4 +371,5 @@ export class AgentOrchestrator {
     );
   }
 }
+
 

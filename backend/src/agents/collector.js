@@ -1,5 +1,7 @@
 import { TavilySearchResults } from '@langchain/community/tools/tavily_search';
 import { parseJsonFromText } from '../utils/json.js';
+import { expandKeywords } from '../utils/keywordExpansion.js';
+import { scoreClueQuality } from '../utils/clueScoring.js';
 
 const TRACKING_QUERY_PARAMS = new Set([
   'fbclid',
@@ -72,24 +74,29 @@ function buildDateHint(timeRange) {
   return '最近';
 }
 
-function buildQueries(keyword, timeRange, collectorRole = 'general') {
+function buildQueries(keyword, timeRange, collectorRole = 'general', queryVariants = 2) {
   const dateHint = buildDateHint(timeRange);
+  const expansion = expandKeywords({ seedKeywords: [keyword], title: keyword, description: keyword });
+  const aliasText = expansion.aliases.slice(0, 2).join(' ');
+  const versionText = expansion.versionTerms.slice(0, 2).join(' ');
+  const companyText = expansion.companyTerms.slice(0, 2).join(' ');
+  const excludeText = expansion.excludeTerms.slice(0, 3).map((term) => `-${term}`).join(' ');
   const querySets = {
     official: [
-      `${keyword} ${dateHint} 官方公告 官方文档 官方博客`,
-      `${keyword} official announcement docs release notes`
+      `${keyword} ${companyText} ${versionText} ${dateHint} 官方公告 官方文档 官方博客 ${excludeText}`.trim(),
+      `${keyword} ${aliasText} ${companyText} official announcement docs release notes ${excludeText}`.trim()
     ],
     public: [
-      `${keyword} ${dateHint} 新闻 报道 媒体`,
-      `${keyword} latest news coverage`
+      `${keyword} ${companyText} ${versionText} ${dateHint} 新闻 报道 媒体 ${excludeText}`.trim(),
+      `${keyword} ${aliasText} ${companyText} latest news coverage ${excludeText}`.trim()
     ],
     community: [
-      `${keyword} ${dateHint} 社区反馈 Reddit X Hacker News`,
-      `${keyword} discussion reddit x hacker news`
+      `${keyword} ${aliasText} ${dateHint} 社区反馈 Reddit X Hacker News ${excludeText}`.trim(),
+      `${keyword} ${aliasText} discussion reddit x hacker news ${excludeText}`.trim()
     ],
     benchmark: [
-      `${keyword} ${dateHint} benchmark review comparison`,
-      `${keyword} 评测 对比 性能`
+      `${keyword} ${versionText} ${dateHint} benchmark review comparison ${excludeText}`.trim(),
+      `${keyword} ${aliasText} 评测 对比 性能 ${excludeText}`.trim()
     ]
   };
 
@@ -102,9 +109,10 @@ function buildQueries(keyword, timeRange, collectorRole = 'general') {
   }
 
   return intents.flatMap((intent) =>
-    querySets[intent].map((query) => ({
+    querySets[intent].slice(0, queryVariants).map((query) => ({
       intent,
-      query
+      query,
+      keywordContext: expansion
     }))
   );
 }
@@ -239,53 +247,6 @@ function clueKey(clue) {
   return `${clue.domain || ''}::${title}::${snippet.slice(0, 120)}`;
 }
 
-function scoreClue(clue, keyword, timeRange) {
-  let score = 0;
-  const title = String(clue.title || '').toLowerCase();
-  const snippet = String(clue.snippet || '').toLowerCase();
-  const content = String(clue.content || '').toLowerCase();
-  const text = `${title} ${snippet} ${content}`;
-  const keywordText = String(keyword || '').toLowerCase().trim();
-  const keywordTokens = keywordText.split(/[\s,，。！？；;、|/\\:\-]+/).filter(Boolean);
-
-  if (clue.url) score += 10;
-
-  if (clue.sourceType === 'official') score += 25;
-  else if (clue.sourceType === 'media') score += 12;
-  else if (clue.sourceType === 'benchmark') score += 10;
-  else if (clue.sourceType === 'community') score += 6;
-
-  if (keywordText && text.includes(keywordText)) {
-    score += 15;
-  }
-
-  let tokenHits = 0;
-  for (const token of keywordTokens) {
-    if (token.length >= 2 && text.includes(token)) {
-      tokenHits += 1;
-    }
-  }
-  score += Math.min(9, tokenHits * 3);
-
-  if ((clue.title || '').length >= 12) score += 5;
-  if ((clue.snippet || '').length >= 80) score += 8;
-  if ((clue.content || '').length >= 120) score += 4;
-
-  const publishedAt = Date.parse(clue.publishedAt || '');
-  const startAt = Date.parse(timeRange?.start || '');
-  const endAt = Date.parse(timeRange?.end || '');
-  if (Number.isFinite(publishedAt) && Number.isFinite(startAt) && Number.isFinite(endAt)) {
-    if (publishedAt >= startAt && publishedAt <= endAt + 24 * 60 * 60 * 1000) {
-      score += 10;
-    }
-  }
-
-  if (/404|not found|subscribe|advertisement|sponsored|cookie/.test(text)) score -= 20;
-  if ((clue.snippet || '').length < 20) score -= 6;
-
-  return clampNumber(score, 0, 100, 0);
-}
-
 function dedupeClues(clues) {
   const keyToClue = new Map();
 
@@ -293,12 +254,7 @@ function dedupeClues(clues) {
     const key = clueKey(clue);
     const existing = keyToClue.get(key);
 
-    if (!existing) {
-      keyToClue.set(key, clue);
-      continue;
-    }
-
-    if ((clue.score ?? 0) > (existing.score ?? 0)) {
+    if (!existing || (clue.score ?? 0) > (existing.score ?? 0)) {
       keyToClue.set(key, clue);
     }
   }
@@ -336,8 +292,21 @@ function toClue(result, context) {
     queryIntent: context.intent,
     sourceType,
     publishedAt: extractPublishedAt(result),
-    score: 0
+    score: 0,
+    scoreBreakdown: null,
+    matchedTerms: []
   };
+}
+
+function buildDuplicateState(clues) {
+  const duplicateCountByKey = {};
+
+  for (const clue of clues || []) {
+    const key = clueKey(clue);
+    duplicateCountByKey[key] = (duplicateCountByKey[key] || 0) + 1;
+  }
+
+  return { duplicateCountByKey };
 }
 
 export class CollectorAgent {
@@ -346,7 +315,8 @@ export class CollectorAgent {
     this.name = name;
     this.role = options.role || 'general';
     this.maxResults = clampNumber(options.maxResults, 4, 12, 8);
-    this.perKeywordLimit = clampNumber(options.perKeywordLimit, 3, 12, 8);
+    this.perKeywordLimit = clampNumber(options.perKeywordLimit, 1, 12, 8);
+    this.queryVariants = clampNumber(options.queryVariants, 1, 2, 2);
 
     if (process.env.TAVILY_API_KEY) {
       this.searchTool = new TavilySearchResults({
@@ -384,13 +354,22 @@ export class CollectorAgent {
           queryIntent: 'mock',
           sourceType: 'unknown',
           publishedAt: '',
-          score: 30
+          score: 30,
+          scoreBreakdown: {
+            sourceCredibility: 35,
+            keywordRelevance: 60,
+            freshness: 50,
+            traceability: 0,
+            duplicationPenalty: 0,
+            finalScore: 30
+          },
+          matchedTerms: [normalizedKeyword]
         });
         continue;
       }
 
       const keywordCandidates = [];
-      const queryPlans = buildQueries(normalizedKeyword, timeRange, this.role);
+      const queryPlans = buildQueries(normalizedKeyword, timeRange, this.role, this.queryVariants);
 
       try {
         for (const queryPlan of queryPlans) {
@@ -408,7 +387,8 @@ export class CollectorAgent {
               toClue(result, {
                 keyword: normalizedKeyword,
                 query: queryPlan.query,
-                intent: queryPlan.intent
+                intent: queryPlan.intent,
+                keywordContext: queryPlan.keywordContext
               })
             );
           }
@@ -427,13 +407,32 @@ export class CollectorAgent {
             queryIntent: 'empty',
             sourceType: 'unknown',
             publishedAt: '',
-            score: 10
+            score: 10,
+            scoreBreakdown: {
+              sourceCredibility: 20,
+              keywordRelevance: 20,
+              freshness: 0,
+              traceability: 0,
+              duplicationPenalty: 0,
+              finalScore: 10
+            },
+            matchedTerms: [normalizedKeyword]
           });
           continue;
         }
 
+        const duplicationState = buildDuplicateState(keywordCandidates);
         for (const clue of keywordCandidates) {
-          clue.score = scoreClue(clue, normalizedKeyword, timeRange);
+          const keywordContext = expandKeywords({
+            seedKeywords: [normalizedKeyword],
+            title: clue.title,
+            description: `${clue.snippet} ${clue.content}`,
+            sourceUrl: clue.url
+          });
+          const scoring = scoreClueQuality(clue, keywordContext, timeRange, duplicationState);
+          clue.score = scoring.finalScore;
+          clue.scoreBreakdown = scoring;
+          clue.matchedTerms = scoring.matchedTerms;
         }
 
         const rankedKeywordClues = dedupeClues(keywordCandidates)
@@ -455,6 +454,8 @@ export class CollectorAgent {
           sourceType: 'unknown',
           publishedAt: '',
           score: 0,
+          scoreBreakdown: null,
+          matchedTerms: [],
           error: String(error?.message ?? error)
         });
       }
@@ -463,3 +464,5 @@ export class CollectorAgent {
     return dedupeClues(allClues).sort(compareClues);
   }
 }
+
+

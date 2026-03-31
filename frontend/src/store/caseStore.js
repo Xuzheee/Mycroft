@@ -5,7 +5,7 @@ const API_BASE = import.meta.env.VITE_API_BASE || '/api';
 
 const api = axios.create({
   baseURL: API_BASE,
-  timeout: 20000
+  timeout: 120000
 });
 
 function normalizeError(error) {
@@ -18,6 +18,7 @@ export const useCaseStore = create((set, get) => ({
   autoRules: null,
   overview: null,
   reportTemplates: [],
+  pendingReviewCases: [],
   listFilter: {
     archived: 'exclude',
     status: 'all',
@@ -121,12 +122,15 @@ export const useCaseStore = create((set, get) => ({
       throw error;
     }
   },
+
   startInvestigation: async (caseId, options = {}) => {
     set({ loading: true, error: null });
 
     try {
       await api.post(`/cases/${caseId}/investigate`, options);
       await get().fetchCaseDetail(caseId);
+      await get().fetchCases();
+      await get().fetchPendingReviewCases().catch(() => {});
       set({ loading: false });
     } catch (error) {
       set({ loading: false, error: normalizeError(error) });
@@ -264,8 +268,66 @@ export const useCaseStore = create((set, get) => ({
       set({ loading: false, error: normalizeError(error) });
       throw error;
     }
+  },
+
+  discoverHotCases: async (payload) => {
+    set({ loading: true, error: null });
+
+    try {
+      const response = await api.post('/cases/auto/discover', payload);
+      await Promise.allSettled([get().fetchCases(), get().fetchPendingReviewCases()]);
+      set({ loading: false });
+      return response.data;
+    } catch (error) {
+      set({ loading: false, error: normalizeError(error) });
+      throw error;
+    }
+  },
+
+  fetchPendingReviewCases: async () => {
+    set({ error: null });
+
+    try {
+      const response = await api.get('/cases/pending-review');
+      const cases = Array.isArray(response.data) ? response.data : [];
+      set({ pendingReviewCases: cases });
+      return cases;
+    } catch (error) {
+      set({ error: normalizeError(error) });
+      throw error;
+    }
+  },
+
+  reviewPendingCase: async (caseId, action) => {
+    set({ loading: true, error: null });
+
+    try {
+      const response = await api.patch(`/cases/${caseId}/review`, { action });
+      await Promise.allSettled([get().fetchCases(), get().fetchPendingReviewCases()]);
+      set({ loading: false });
+      return response.data;
+    } catch (error) {
+      set({ loading: false, error: normalizeError(error) });
+      throw error;
+    }
+  },
+
+  deleteCase: async (caseId) => {
+    set({ loading: true, error: null });
+
+    try {
+      const response = await api.delete(`/cases/${caseId}`);
+      const currentCase = get().currentCase;
+      await Promise.allSettled([get().fetchCases(), get().fetchPendingReviewCases()]);
+      set({
+        loading: false,
+        currentCase: currentCase?.id === caseId ? null : currentCase
+      });
+      return response.data;
+    } catch (error) {
+      set({ loading: false, error: normalizeError(error) });
+      throw error;
+    }
   }
 }));
-
-
 

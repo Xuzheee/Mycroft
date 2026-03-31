@@ -1,21 +1,27 @@
 import { safeInvokeJson } from '../utils/json.js';
+import { expandKeywords } from '../utils/keywordExpansion.js';
 
 function deriveKeywords(caseData) {
-  if (Array.isArray(caseData.keywords) && caseData.keywords.length > 0) {
-    return caseData.keywords;
+  const expansion = expandKeywords({
+    seedKeywords: Array.isArray(caseData.keywords) ? caseData.keywords : [],
+    title: caseData.title,
+    description: caseData.description
+  });
+
+  if (expansion.allTerms.length > 0) {
+    return expansion.allTerms.slice(0, 10);
   }
 
-  const merged = `${caseData.title ?? ''} ${caseData.description ?? ''}`.trim();
-  if (!merged) {
-    return ['AI', '大模型'];
-  }
-
-  return Array.from(new Set(merged.split(/[\s,，。！？；;、]+/).filter(Boolean))).slice(0, 8);
+  return ['AI', '大模型'];
 }
 
 function normalizePlan(plan, fallback) {
+  const dedupedKeywords = Array.isArray(plan?.keywords) && plan.keywords.length > 0
+    ? Array.from(new Set(plan.keywords.map((item) => String(item || '').trim()).filter(Boolean)))
+    : fallback.keywords;
+
   return {
-    keywords: Array.isArray(plan?.keywords) && plan.keywords.length > 0 ? plan.keywords : fallback.keywords,
+    keywords: dedupedKeywords,
     timeRange: {
       start: plan?.timeRange?.start ?? fallback.timeRange.start,
       end: plan?.timeRange?.end ?? fallback.timeRange.end
@@ -31,6 +37,12 @@ export class ChiefAgent {
   }
 
   async createPlan(caseData) {
+    const expansion = expandKeywords({
+      seedKeywords: Array.isArray(caseData.keywords) ? caseData.keywords : [],
+      title: caseData.title,
+      description: caseData.description
+    });
+
     const fallback = {
       keywords: deriveKeywords(caseData),
       timeRange: {
@@ -46,7 +58,14 @@ export class ChiefAgent {
 案件标题: ${caseData.title}
 案件描述: ${caseData.description ?? ''}
 时间范围: ${caseData.timeRange?.start} 至 ${caseData.timeRange?.end}
+种子关键词: ${JSON.stringify(expansion.seedKeywords)}
+别名/英文变体: ${JSON.stringify(expansion.aliases)}
+公司/主体词: ${JSON.stringify(expansion.companyTerms)}
+版本词: ${JSON.stringify(expansion.versionTerms)}
+排除词: ${JSON.stringify(expansion.excludeTerms)}
 候选关键词: ${JSON.stringify(fallback.keywords)}
+
+请优先输出最适合信息检索和验证的关键词，避免重复和噪声词。
 
 JSON结构:
 {
